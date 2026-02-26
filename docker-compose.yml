@@ -1,0 +1,6 @@
+# utils/password_hash.py
+
+from .security import hash_password, verify_password
+
+# Expose functions for import in other files
+__all__ = ["hash_password", "verify_password"]

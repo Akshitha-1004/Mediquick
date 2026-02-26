@@ -1,0 +1,109 @@
+import React, { createContext, useState, useContext, useEffect } from 'react'
+import { authService } from '../services/authService'
+
+const AuthContext = createContext()
+
+export const useAuth = () => {
+  const context = useContext(AuthContext)
+  if (!context) {
+    throw new Error('useAuth must be used within an AuthProvider')
+  }
+  return context
+}
+
+export const AuthProvider = ({ children }) => {
+  const [user, setUser] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [token, setToken] = useState(localStorage.getItem('token'))
+
+  useEffect(() => {
+    if (token) {
+      // Verify token and get user info
+      authService.getCurrentUser()
+        .then(userData => {
+          setUser(userData)
+        })
+        .catch(() => {
+          localStorage.removeItem('token')
+          setToken(null)
+        })
+        .finally(() => {
+          setLoading(false)
+        })
+    } else {
+      setLoading(false)
+    }
+  }, [token])
+
+  const login = async (loginData, userType) => {
+    try {
+      const response = await authService.login(loginData, userType)
+      const { access_token, user_id, role } = response
+      
+      localStorage.setItem('token', access_token)
+      setToken(access_token)
+      
+      const userData = {
+        id: user_id,
+        role: role,
+        ...response
+      }
+      setUser(userData)
+      
+      return { success: true, data: userData }
+    } catch (error) {
+      return { 
+        success: false, 
+        error: error.response?.data?.detail || 'Login failed' 
+      }
+    }
+  }
+
+  const register = async (userData, userType) => {
+    try {
+      const response = await authService.register(userData, userType)
+      return { success: true, data: response }
+    } catch (error) {
+      return { 
+        success: false, 
+        error: error.response?.data?.detail || 'Registration failed' 
+      }
+    }
+  }
+
+  const verifyOtp = async (phone, otp, purpose) => {
+    try {
+      const response = await authService.verifyOtp(phone, otp, purpose)
+      return { success: true, data: response }
+    } catch (error) {
+      return { 
+        success: false, 
+        error: error.response?.data?.detail || 'OTP verification failed' 
+      }
+    }
+  }
+
+  const logout = () => {
+    localStorage.removeItem('token')
+    setToken(null)
+    setUser(null)
+  }
+
+  const value = {
+    user,
+    loading,
+    login,
+    register,
+    verifyOtp,
+    logout,
+    isAuthenticated: !!user,
+    isCustomer: user?.role === 'customer',
+    isPharmacy: user?.role === 'pharmacy'
+  }
+
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+    </AuthContext.Provider>
+  )
+}

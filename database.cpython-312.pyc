@@ -1,0 +1,159 @@
+import random
+import string
+from datetime import datetime, timedelta
+from typing import Dict, Optional
+import asyncio
+
+from config import settings
+
+class OTPManager:
+    def __init__(self):
+        self.otp_storage: Dict[str, Dict] = {}
+        self.otp_length = settings.OTP_LENGTH
+        self.otp_expire_minutes = settings.OTP_EXPIRE_MINUTES
+
+    def generate_otp(self) -> str:
+        """Generate random OTP"""
+        return ''.join(random.choices(string.digits, k=self.otp_length))
+
+    def store_otp(self, phone: str, purpose: str) -> str:
+        """Store OTP for verification"""
+        # Clear any existing OTP for this phone and purpose
+        self.clear_otp(phone, purpose)
+        
+        otp = self.generate_otp()
+        expires_at = datetime.utcnow() + timedelta(minutes=self.otp_expire_minutes)
+        
+        self.otp_storage[f"{phone}_{purpose}"] = {
+            "otp": otp,
+            "expires_at": expires_at,
+            "verified": False,
+            "attempts": 0
+        }
+        
+        return otp
+
+    def verify_otp(self, phone: str, otp: str, purpose: str) -> bool:
+        """Verify OTP"""
+        key = f"{phone}_{purpose}"
+        otp_data = self.otp_storage.get(key)
+        
+        if not otp_data:
+            return False
+            
+        # Check if OTP is expired
+        if datetime.utcnow() > otp_data["expires_at"]:
+            del self.otp_storage[key]
+            return False
+            
+        # Check attempt limit
+        if otp_data["attempts"] >= 3:
+            del self.otp_storage[key]
+            return False
+            
+        # Verify OTP
+        if otp_data["otp"] == otp:
+            otp_data["verified"] = True
+            # Don't delete immediately - keep for verification completion
+            return True
+        else:
+            otp_data["attempts"] += 1
+            return False
+
+    def is_otp_verified(self, phone: str, purpose: str) -> bool:
+        """Check if OTP is verified"""
+        key = f"{phone}_{purpose}"
+        otp_data = self.otp_storage.get(key)
+        return otp_data and otp_data.get("verified", False)
+
+    def clear_otp(self, phone: str, purpose: str):
+        """Clear OTP data"""
+        key = f"{phone}_{purpose}"
+        if key in self.otp_storage:
+            del self.otp_storage[key]
+
+    def get_remaining_time(self, phone: str, purpose: str) -> int:
+        """Get remaining time for OTP in seconds"""
+        key = f"{phone}_{purpose}"
+        otp_data = self.otp_storage.get(key)
+        
+        if not otp_data:
+            return 0
+            
+        remaining = (otp_data["expires_at"] - datetime.utcnow()).total_seconds()
+        return max(0, int(remaining))
+
+class SMSManager:
+    """Mock SMS manager - integrate with actual SMS service later"""
+    
+    @staticmethod
+    async def send_otp_sms(phone: str, otp: str, purpose: str) -> bool:
+        """Send OTP via SMS (mock implementation)"""
+        try:
+            # Simulate SMS sending delay
+            await asyncio.sleep(1)
+            
+            # In production, integrate with services like:
+            # - Twilio
+            # - TextLocal
+            # - MSG91
+            # - Fast2SMS
+            
+            print(f"📱 SMS sent to {phone}: OTP for {purpose} is {otp}")
+            
+            # Mock implementation - always return success
+            # In production, check actual SMS service response
+            return True
+            
+        except Exception as e:
+            print(f"Failed to send SMS: {e}")
+            return False
+
+    @staticmethod
+    async def send_emergency_alert(phone: str, message: str) -> bool:
+        """Send emergency alert via SMS"""
+        try:
+            await asyncio.sleep(1)
+            print(f"🚨 EMERGENCY SMS to {phone}: {message}")
+            return True
+        except Exception as e:
+            print(f"Failed to send emergency SMS: {e}")
+            return False
+
+class EmailManager:
+    """Mock Email manager - integrate with actual email service later"""
+    
+    @staticmethod
+    async def send_otp_email(email: str, otp: str, purpose: str) -> bool:
+        """Send OTP via Email (mock implementation)"""
+        try:
+            await asyncio.sleep(1)
+            
+            # In production, integrate with services like:
+            # - SendGrid
+            # - Mailgun
+            # - AWS SES
+            # - SMTP
+            
+            print(f"📧 Email sent to {email}: OTP for {purpose} is {otp}")
+            return True
+            
+        except Exception as e:
+            print(f"Failed to send email: {e}")
+            return False
+
+    @staticmethod
+    async def send_notification_email(email: str, subject: str, message: str) -> bool:
+        """Send notification email"""
+        try:
+            await asyncio.sleep(1)
+            print(f"📧 Notification to {email}: {subject} - {message}")
+            return True
+        except Exception as e:
+            print(f"Failed to send notification email: {e}")
+            return False
+
+# Global instances
+otp_manager = OTPManager()
+sms_manager = SMSManager()
+email_manager = EmailManager()

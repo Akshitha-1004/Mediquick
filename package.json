@@ -1,0 +1,107 @@
+from functools import wraps
+from fastapi import HTTPException, status, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+from models.user_model import UserRole
+from .jwt_handler import jwt_handler
+
+security = HTTPBearer()
+
+class RoleChecker:
+    def __init__(self, allowed_roles: list):
+        self.allowed_roles = allowed_roles
+
+    def __call__(self, credentials: HTTPAuthorizationCredentials = Depends(security)):
+        token = credentials.credentials
+        try:
+            payload = jwt_handler.verify_token(token)
+            user_role = payload.get("role")
+            
+            if user_role not in self.allowed_roles:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Insufficient permissions"
+                )
+            return payload
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid authentication credentials"
+            )
+
+# Role-based dependency injectors
+allow_customer = RoleChecker([UserRole.CUSTOMER])
+allow_pharmacy = RoleChecker([UserRole.PHARMACY])
+allow_delivery = RoleChecker([UserRole.DELIVERY])
+allow_admin = RoleChecker([UserRole.ADMIN])
+
+# Combined roles
+allow_customer_pharmacy = RoleChecker([UserRole.CUSTOMER, UserRole.PHARMACY])
+allow_all_users = RoleChecker([UserRole.CUSTOMER, UserRole.PHARMACY, UserRole.DELIVERY])
+allow_staff = RoleChecker([UserRole.PHARMACY, UserRole.DELIVERY, UserRole.ADMIN])
+
+def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    """Get current user from token"""
+    token = credentials.credentials
+    try:
+        payload = jwt_handler.verify_token(token)
+        return payload
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication credentials"
+        )
+
+def get_current_user_id(credentials: HTTPAuthorizationCredentials = Depends(security)) -> str:
+    """Get current user ID from token"""
+    token = credentials.credentials
+    return jwt_handler.get_user_id_from_token(token)
+
+def get_current_user_role(credentials: HTTPAuthorizationCredentials = Depends(security)) -> str:
+    """Get current user role from token"""
+    token = credentials.credentials
+    return jwt_handler.get_role_from_token(token)
+
+# Pharmacy-specific authorization
+def verify_pharmacy_ownership(pharmacy_id: str, credentials: HTTPAuthorizationCredentials = Depends(security)):
+    """Verify that the authenticated pharmacy owns the resource"""
+    payload = get_current_user(credentials)
+    
+    if payload.get("role") != UserRole.PHARMACY:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only pharmacies can access this resource"
+        )
+    
+    # If the pharmacy is accessing its own data, allow
+    if payload.get("sub") == pharmacy_id:
+        return payload
+    
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Not authorized to access this pharmacy's data"
+    )
+
+# User-specific authorization  
+def verify_user_ownership(user_id: str, credentials: HTTPAuthorizationCredentials = Depends(security)):
+    """Verify that the authenticated user owns the resource"""
+    payload = get_current_user(credentials)
+    
+    if payload.get("role") != UserRole.CUSTOMER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only customers can access this resource"
+        )
+    
+    # If the user is accessing their own data, allow
+    if payload.get("sub") == user_id:
+        return payload
+    
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Not authorized to access this user's data"
+    )

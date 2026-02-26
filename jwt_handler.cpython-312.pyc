@@ -1,0 +1,7 @@
+# Make services a package
+from .auth_service import auth_service
+from .user_service import user_service
+from .pharmacy_service import pharmacy_service
+from .medicine_service import medicine_service
+from .order_service import order_service
+from .sos_service import sos_service

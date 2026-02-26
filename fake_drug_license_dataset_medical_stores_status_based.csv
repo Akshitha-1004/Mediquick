@@ -1,0 +1,61 @@
+from motor.motor_asyncio import AsyncIOMotorClient
+from config import settings
+
+class MongoDB:
+    client: AsyncIOMotorClient = None
+    database = None
+
+mongodb = MongoDB()
+
+async def connect_to_mongo():
+    """Connect to MongoDB database"""
+    try:
+        mongodb.client = AsyncIOMotorClient(settings.MONGODB_URL)
+        mongodb.database = mongodb.client[settings.DATABASE_NAME]
+        print("Connected to MongoDB successfully!")
+        
+        # Create indexes for better performance
+        await create_indexes()
+        
+    except Exception as e:
+        print(f"Error connecting to MongoDB: {e}")
+
+async def close_mongo_connection():
+    """Close MongoDB connection"""
+    if mongodb.client:
+        mongodb.client.close()
+        print("MongoDB connection closed.")
+
+async def create_indexes():
+    """Create database indexes for better performance"""
+    db = mongodb.database
+    
+    # Users collection indexes
+    await db.users.create_index("email", unique=True, sparse=True)
+    await db.users.create_index("phone", unique=True, sparse=True)
+    
+    # Pharmacy collection indexes
+    await db.pharmacies.create_index("license_number", unique=True)
+    await db.pharmacies.create_index("location", "2dsphere")
+    
+    # Medicines collection indexes
+    await db.medicines.create_index("name")
+    await db.medicines.create_index("batch_number", unique=True)
+    await db.medicines.create_index([("expiry_date", 1)])
+    await db.medicines.create_index([("pharmacy_id", 1), ("name", 1)])
+    
+    # Orders collection indexes
+    await db.orders.create_index([("user_id", 1), ("created_at", -1)])
+    await db.orders.create_index([("pharmacy_id", 1), ("created_at", -1)])
+    await db.orders.create_index("status")
+    
+    # SOS requests collection indexes
+    await db.sos_requests.create_index([("location", "2dsphere")])
+    await db.sos_requests.create_index([("created_at", -1)])
+    await db.sos_requests.create_index("status")
+    
+    print("Database indexes created successfully!")
+
+def get_database():
+    """Get database instance"""
+    return mongodb.database

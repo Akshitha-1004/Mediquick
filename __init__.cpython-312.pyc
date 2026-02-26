@@ -1,0 +1,215 @@
+from typing import List, Optional, Dict, Any
+from bson import ObjectId
+from datetime import datetime, timedelta
+from motor.motor_asyncio import AsyncIOMotorCollection
+
+from database import get_database
+from models.sos_model import SOSInDB, SOSCreate, SOSUpdate, SOSStatus
+
+class SOSRepository:
+    def __init__(self):
+        self.collection_name = "sos_requests"
+
+    async def get_collection(self) -> AsyncIOMotorCollection:
+        db = await get_database()
+        return db[self.collection_name]
+
+    async def create_sos_request(self, sos: SOSCreate) -> SOSInDB:
+        """Create new SOS request"""
+        collection = await self.get_collection()
+        
+        expires_at = datetime.utcnow() + timedelta(minutes=30)  # SOS expires in 30 minutes
+        
+        sos_data = {
+            "user_id": sos.user_id,
+            "medicine_name": sos.medicine_name,
+            "quantity": sos.quantity,
+            "user_location": sos.user_location,
+            "user_address": sos.user_address,
+            "emergency_contacts": sos.emergency_contacts,
+            "notes": sos.notes,
+            "status": SOSStatus.ACTIVE,
+            "assigned_pharmacy_id": None,
+            "assigned_delivery_id": None,
+            "estimated_delivery_time": None,
+            "created_at": datetime.utcnow(),
+            "updated_at": datetime.utcnow(),
+            "expires_at": expires_at
+        }
+
+        result = await collection.insert_one(sos_data)
+        
+        return SOSInDB(
+            id=str(result.inserted_id),
+            **sos_data
+        )
+
+    async def get_sos_by_id(self, sos_id: str) -> Optional[SOSInDB]:
+        """Get SOS request by ID"""
+        collection = await self.get_collection()
+        
+        if not ObjectId.is_valid(sos_id):
+            return None
+            
+        sos_data = await collection.find_one({"_id": ObjectId(sos_id)})
+        if sos_data:
+            return SOSInDB(
+                id=str(sos_data["_id"]),
+                **{k: v for k, v in sos_data.items() if k != "_id"}
+            )
+        return None
+
+    async def get_active_sos_requests(self, user_location: dict = None, radius_km: int = 10) -> List[SOSInDB]:
+        """Get active SOS requests with optional location filter"""
+        collection = await self.get_collection()
+        
+        filter_query = {
+            "status": SOSStatus.ACTIVE,
+            "expires_at": {"$gt": datetime.utcnow()}
+        }
+        
+        # Add location filter if provided
+        if user_location:
+            filter_query["user_location"] = {
+                "$near": {
+                    "$geometry": user_location,
+                    "$maxDistance": radius_km * 1000
+                }
+            }
+        
+        sos_requests = []
+        async for sos_data in collection.find(filter_query).sort("created_at", 1):
+            sos_requests.append(SOSInDB(
+                id=str(sos_data["_id"]),
+                **{k: v for k, v in sos_data.items() if k != "_id"}
+            ))
+        
+        return sos_requests
+
+    async def get_sos_by_user(self, user_id: str, limit: int = 20) -> List[SOSInDB]:
+        """Get SOS requests by user"""
+        collection = await self.get_collection()
+        
+        sos_requests = []
+        async for sos_data in collection.find(
+            {"user_id": user_id}
+        ).sort("created_at", -1).limit(limit):
+            sos_requests.append(SOSInDB(
+                id=str(sos_data["_id"]),
+                **{k: v for k, v in sos_data.items() if k != "_id"}
+            ))
+        
+        return sos_requests
+
+    async def assign_pharmacy_to_sos(self, sos_id: str, pharmacy_id: str, estimated_delivery_time: datetime) -> bool:
+        """Assign pharmacy to SOS request"""
+        collection = await self.get_collection()
+        
+        if not ObjectId.is_valid(sos_id):
+            return False
+            
+        result = await collection.update_one(
+            {"_id": ObjectId(sos_id)},
+            {"$set": {
+                "assigned_pharmacy_id": pharmacy_id,
+                "estimated_delivery_time": estimated_delivery_time,
+                "status": SOSStatus.PROCESSING,
+                "updated_at": datetime.utcnow()
+            }}
+        )
+        
+        return result.modified_count > 0
+
+    async def assign_delivery_to_sos(self, sos_id: str, delivery_person_id: str) -> bool:
+        """Assign delivery person to SOS request"""
+        collection = await self.get_collection()
+        
+        if not ObjectId.is_valid(sos_id):
+            return False
+            
+        result = await collection.update_one(
+            {"_id": ObjectId(sos_id)},
+            {"$set": {
+                "assigned_delivery_id": delivery_person_id,
+                "updated_at": datetime.utcnow()
+            }}
+        )
+        
+        return result.modified_count > 0
+
+    async def update_sos_status(self, sos_id: str, status: SOSStatus) -> bool:
+        """Update SOS status"""
+        collection = await self.get_collection()
+        
+        if not ObjectId.is_valid(sos_id):
+            return False
+            
+        result = await collection.update_one(
+            {"_id": ObjectId(sos_id)},
+            {"$set": {
+                "status": status,
+                "updated_at": datetime.utcnow()
+            }}
+        )
+        
+        return result.modified_count > 0
+
+    async def mark_sos_fulfilled(self, sos_id: str) -> bool:
+        """Mark SOS as fulfilled"""
+        collection = await self.get_collection()
+        
+        if not ObjectId.is_valid(sos_id):
+            return False
+            
+        result = await collection.update_one(
+            {"_id": ObjectId(sos_id)},
+            {"$set": {
+                "status": SOSStatus.FULFILLED,
+                "updated_at": datetime.utcnow()
+            }}
+        )
+        
+        return result.modified_count > 0
+
+    async def expire_old_sos_requests(self) -> int:
+        """Expire old SOS requests and return count of expired"""
+        collection = await self.get_collection()
+        
+        result = await collection.update_many(
+            {
+                "status": SOSStatus.ACTIVE,
+                "expires_at": {"$lte": datetime.utcnow()}
+            },
+            {"$set": {
+                "status": SOSStatus.EXPIRED,
+                "updated_at": datetime.utcnow()
+            }}
+        )
+        
+        return result.modified_count
+
+    async def get_sos_stats(self) -> Dict[str, Any]:
+        """Get SOS statistics"""
+        collection = await self.get_collection()
+        
+        total_sos = await collection.count_documents({})
+        active_sos = await collection.count_documents({"status": SOSStatus.ACTIVE})
+        fulfilled_sos = await collection.count_documents({"status": SOSStatus.FULFILLED})
+        expired_sos = await collection.count_documents({"status": SOSStatus.EXPIRED})
+        
+        # Today's SOS requests
+        today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        today_sos = await collection.count_documents({
+            "created_at": {"$gte": today_start}
+        })
+        
+        return {
+            "total_sos": total_sos,
+            "active_sos": active_sos,
+            "fulfilled_sos": fulfilled_sos,
+            "expired_sos": expired_sos,
+            "today_sos": today_sos
+        }
+
+# Global instance
+sos_repository = SOSRepository()

@@ -1,0 +1,176 @@
+import csv
+import io
+from datetime import datetime
+from typing import Dict, List, Optional
+from models.pharmacy_model import LicenseVerification, PharmacyStatus
+
+class LicenseVerifier:
+    def __init__(self):
+        self.license_data: Dict[str, dict] = {}
+        self.load_license_data()
+
+    def load_license_data(self):
+        """Load license data from CSV (you'll replace this with your actual CSV loading)"""
+        # This is a sample - you'll replace with your actual CSV data loading
+        sample_data = [
+            {
+                "license_number": "DL2695410001",
+                "shop_name": "TrustMed Distributors",
+                "owner_name": "Venkata Naidu",
+                "address": "223 Station Road, Vijayawada",
+                "city": "Vijayawada",
+                "state": "Karnataka",
+                "pincode": "593781",
+                "license_issue_date": "29-06-2022",
+                "license_expiry_date": "28-06-2026",
+                "license_status": "Active",
+                "license_type": "Wholesale",
+                "registration_authority": "State Pharmacy Council",
+                "contact_phone": "8829825186",
+                "contact_email": "venkata.naidu.0001@medmail.in",
+                "gst_number": "6KJNEMVUB3VB60A",
+                "authorized_drugs": ["Analgesics"]
+            }
+            # Add more sample data or load from your CSV
+        ]
+        
+        for item in sample_data:
+            self.license_data[item["license_number"]] = item
+
+    def load_from_csv(self, csv_content: str):
+        """Load license data from CSV string"""
+        reader = csv.DictReader(io.StringIO(csv_content))
+        for row in reader:
+            # Clean and process the row data
+            cleaned_row = self._clean_license_data(row)
+            if cleaned_row:
+                self.license_data[cleaned_row["license_number"]] = cleaned_row
+
+    def _clean_license_data(self, row: dict) -> Optional[dict]:
+        """Clean and validate license data from CSV row"""
+        try:
+            license_number = row.get("license_number", "").strip()
+            if not license_number:
+                return None
+
+            # Parse dates
+            issue_date = self._parse_date(row.get("license_issue_date", ""))
+            expiry_date = self._parse_date(row.get("license_expiry_date", ""))
+
+            return {
+                "license_number": license_number,
+                "shop_name": row.get("shop_name", "").strip(),
+                "owner_name": row.get("owner_name", "").strip(),
+                "address": row.get("address", "").strip(),
+                "city": row.get("city", "").strip(),
+                "state": row.get("state", "").strip(),
+                "pincode": row.get("pincode", "").strip(),
+                "license_issue_date": issue_date,
+                "license_expiry_date": expiry_date,
+                "license_status": row.get("license_status", "").strip(),
+                "license_type": row.get("license_type", "").strip(),
+                "registration_authority": row.get("registration_authority", "").strip(),
+                "contact_phone": row.get("contact_phone", "").strip(),
+                "contact_email": row.get("contact_email", "").strip(),
+                "gst_number": row.get("gst_number", "").strip(),
+                "authorized_drugs": self._parse_authorized_drugs(row.get("authorized_drugs", ""))
+            }
+        except Exception as e:
+            print(f"Error cleaning license data: {e}")
+            return None
+
+    def _parse_date(self, date_str: str) -> datetime:
+        """Parse date string to datetime object"""
+        try:
+            # Handle different date formats from your CSV
+            formats = ["%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y", "%Y/%m/%d"]
+            for fmt in formats:
+                try:
+                    return datetime.strptime(date_str.strip(), fmt)
+                except ValueError:
+                    continue
+            return datetime.now()  # Default if parsing fails
+        except:
+            return datetime.now()
+
+    def _parse_authorized_drugs(self, drugs_str: str) -> List[str]:
+        """Parse authorized drugs string to list"""
+        if not drugs_str:
+            return []
+        return [drug.strip() for drug in drugs_str.split(";") if drug.strip()]
+
+    def verify_license(self, license_number: str, pharmacy_data: dict) -> LicenseVerification:
+        """Verify pharmacy license against government database"""
+        license_info = self.license_data.get(license_number)
+        
+        if not license_info:
+            return LicenseVerification(
+                license_number=license_number,
+                shop_name=pharmacy_data.get("name", ""),
+                owner_name=pharmacy_data.get("owner_name", ""),
+                address=pharmacy_data.get("address", ""),
+                city=pharmacy_data.get("city", ""),
+                state=pharmacy_data.get("state", ""),
+                pincode=pharmacy_data.get("pincode", ""),
+                license_issue_date=pharmacy_data.get("license_issue_date", datetime.now()),
+                license_expiry_date=pharmacy_data.get("license_expiry_date", datetime.now()),
+                license_status="Not Found",
+                license_type=pharmacy_data.get("license_type", ""),
+                registration_authority=pharmacy_data.get("registration_authority", ""),
+                contact_phone=pharmacy_data.get("phone", ""),
+                contact_email=pharmacy_data.get("email", ""),
+                gst_number=pharmacy_data.get("gst_number", ""),
+                authorized_drugs=pharmacy_data.get("authorized_drugs", []),
+                is_valid=False,
+                verification_notes="License number not found in government database"
+            )
+
+        # Check if license is expired
+        current_date = datetime.now()
+        is_expired = license_info["license_expiry_date"] < current_date
+        is_active = license_info["license_status"].lower() == "active" and not is_expired
+        
+        verification_notes = []
+        if is_expired:
+            verification_notes.append("License has expired")
+        if license_info["license_status"].lower() != "active":
+            verification_notes.append(f"License status: {license_info['license_status']}")
+
+        # Verify other details match
+        details_match = True
+        if pharmacy_data.get("owner_name", "").lower() != license_info["owner_name"].lower():
+            verification_notes.append("Owner name does not match")
+            details_match = False
+        if pharmacy_data.get("city", "").lower() != license_info["city"].lower():
+            verification_notes.append("City does not match")
+            details_match = False
+
+        is_valid = is_active and details_match
+
+        return LicenseVerification(
+            license_number=license_number,
+            shop_name=license_info["shop_name"],
+            owner_name=license_info["owner_name"],
+            address=license_info["address"],
+            city=license_info["city"],
+            state=license_info["state"],
+            pincode=license_info["pincode"],
+            license_issue_date=license_info["license_issue_date"],
+            license_expiry_date=license_info["license_expiry_date"],
+            license_status=license_info["license_status"],
+            license_type=license_info["license_type"],
+            registration_authority=license_info["registration_authority"],
+            contact_phone=license_info["contact_phone"],
+            contact_email=license_info["contact_email"],
+            gst_number=license_info["gst_number"],
+            authorized_drugs=license_info["authorized_drugs"],
+            is_valid=is_valid,
+            verification_notes="; ".join(verification_notes) if verification_notes else "Verified successfully"
+        )
+
+    def get_license_status(self, license_number: str) -> Optional[dict]:
+        """Get license status without full verification"""
+        return self.license_data.get(license_number)
+
+# Global instance
+license_verifier = LicenseVerifier()

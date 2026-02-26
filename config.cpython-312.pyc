@@ -1,0 +1,144 @@
+import csv
+import io
+from datetime import datetime
+from typing import Dict, List, Optional
+from models.medicine_model import MedicineBatch
+
+class MedicineImporter:
+    def __init__(self):
+        self.medicine_data: Dict[str, List[MedicineBatch]] = {}
+        self.batch_to_medicine: Dict[str, MedicineBatch] = {}
+
+    def load_medicine_data(self, csv_content: str):
+        """Load medicine data from CSV string (your second file)"""
+        reader = csv.DictReader(io.StringIO(csv_content))
+        
+        for row_num, row in enumerate(reader, 1):
+            try:
+                medicine_batch = self._parse_medicine_row(row)
+                if medicine_batch:
+                    # Store by medicine name
+                    if medicine_batch.drug_name not in self.medicine_data:
+                        self.medicine_data[medicine_batch.drug_name] = []
+                    self.medicine_data[medicine_batch.drug_name].append(medicine_batch)
+                    
+                    # Store by batch number for quick lookup
+                    self.batch_to_medicine[medicine_batch.batch_number] = medicine_batch
+                    
+            except Exception as e:
+                print(f"Error parsing row {row_num}: {e}")
+
+    def _parse_medicine_row(self, row: dict) -> Optional[MedicineBatch]:
+        """Parse a row from medicine CSV"""
+        try:
+            drug_name = row.get("Drug Name", "").strip()
+            batch_number = row.get("Batch No.", "").strip()
+            
+            if not drug_name or not batch_number:
+                return None
+
+            # Parse dates - you'll need to adjust based on your actual CSV format
+            expiry_date = self._parse_medicine_date(row.get("Expiry Date", ""))
+            manufacture_date = self._parse_medicine_date(row.get("Manufacture Date", ""))
+            test_date = self._parse_medicine_date(row.get("Date of Test", ""))
+
+            return MedicineBatch(
+                drug_name=drug_name,
+                batch_number=batch_number,
+                manufacture_date=manufacture_date,
+                expiry_date=expiry_date,
+                manufacturer=row.get("Manufacturer", "").strip(),
+                manufacturer_address=row.get("Manufacturer Address", "").strip(),
+                state=row.get("State", "").strip(),
+                quality_status=row.get("Quality Status", "STANDARD").strip(),
+                test_date=test_date,
+                remarks=row.get("Remarks", "").strip()
+            )
+        except Exception as e:
+            print(f"Error parsing medicine row: {e}")
+            return None
+
+    def _parse_medicine_date(self, date_str: str) -> Optional[datetime]:
+        """Parse date from medicine CSV"""
+        if not date_str or date_str.strip() == "":
+            return None
+            
+        try:
+            # Handle various date formats in your medicine data
+            date_str = date_str.strip()
+            
+            # Try different formats
+            formats = [
+                "%Y/%m",  # 2024/11
+                "%m/%Y",  # 11/2024
+                "%d-%m-%Y",  # 29-06-2022
+                "%Y-%m-%d",  # 2022-06-29
+                "%d/%m/%Y"   # 29/06/2022
+            ]
+            
+            for fmt in formats:
+                try:
+                    return datetime.strptime(date_str, fmt)
+                except ValueError:
+                    continue
+            
+            # If no format works, return None
+            return None
+        except:
+            return None
+
+    def get_medicine_by_batch(self, batch_number: str) -> Optional[MedicineBatch]:
+        """Get medicine details by batch number"""
+        return self.batch_to_medicine.get(batch_number)
+
+    def search_medicines(self, query: str) -> List[MedicineBatch]:
+        """Search medicines by name"""
+        query = query.lower().strip()
+        results = []
+        
+        for medicine_name, batches in self.medicine_data.items():
+            if query in medicine_name.lower():
+                results.extend(batches)
+        
+        return results
+
+    def validate_batch(self, batch_number: str, expiry_date: datetime) -> dict:
+        """Validate batch number and expiry date against database"""
+        medicine_batch = self.get_medicine_by_batch(batch_number)
+        
+        if not medicine_batch:
+            return {
+                "is_valid": False,
+                "message": "Batch number not found in database",
+                "medicine_name": None,
+                "expected_expiry": None
+            }
+        
+        # Check if expiry dates match (within reasonable tolerance)
+        expiry_match = medicine_batch.expiry_date and expiry_date
+        if expiry_match:
+            days_diff = abs((medicine_batch.expiry_date - expiry_date).days)
+            expiry_valid = days_diff <= 30  # Allow 30 days difference
+        else:
+            expiry_valid = True
+        
+        # Check quality status
+        quality_valid = medicine_batch.quality_status.upper() in ["STANDARD", "PASS"]
+        
+        is_valid = expiry_valid and quality_valid
+        
+        return {
+            "is_valid": is_valid,
+            "message": "Valid batch" if is_valid else "Batch validation failed",
+            "medicine_name": medicine_batch.drug_name,
+            "expected_expiry": medicine_batch.expiry_date,
+            "quality_status": medicine_batch.quality_status,
+            "manufacturer": medicine_batch.manufacturer,
+            "warnings": [] if is_valid else [
+                "Expiry date mismatch" if not expiry_valid else "",
+                f"Quality issue: {medicine_batch.quality_status}" if not quality_valid else ""
+            ]
+        }
+
+# Global instance
+medicine_importer = MedicineImporter()

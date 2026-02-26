@@ -1,0 +1,263 @@
+from typing import List, Optional, Dict, Any
+from bson import ObjectId
+from datetime import datetime
+from motor.motor_asyncio import AsyncIOMotorCollection
+
+from database import get_database
+from models.pharmacy_model import PharmacyInDB, PharmacyCreate, PharmacyUpdate, PharmacyStatus
+from utils.jwt_handler import password_handler
+from utils.security import security_utils
+
+class PharmacyRepository:
+    def __init__(self):
+        self.collection_name = "pharmacies"
+
+    async def get_collection(self) -> AsyncIOMotorCollection:
+        db = await get_database()
+        return db[self.collection_name]
+
+    async def create_pharmacy(self, pharmacy: PharmacyCreate) -> PharmacyInDB:
+        """Create new pharmacy"""
+        collection = await self.get_collection()
+        
+        # Check if pharmacy already exists
+        existing_pharmacy = await collection.find_one({
+            "$or": [
+                {"license_number": pharmacy.license_number},
+                {"email": pharmacy.email},
+                {"phone": pharmacy.phone}
+            ]
+        })
+        
+        if existing_pharmacy:
+            raise ValueError("Pharmacy with this license number, email or phone already exists")
+
+        # Hash password
+        hashed_password = password_handler.get_password_hash(pharmacy.password)
+        
+        pharmacy_data = {
+            "name": pharmacy.name,
+            "license_number": pharmacy.license_number,
+            "phone": pharmacy.phone,
+            "email": pharmacy.email,
+            "address": pharmacy.address,
+            "city": pharmacy.city,
+            "state": pharmacy.state,
+            "pincode": pharmacy.pincode,
+            "location": pharmacy.location,
+            "owner_name": pharmacy.owner_name,
+            "license_issue_date": pharmacy.license_issue_date,
+            "license_expiry_date": pharmacy.license_expiry_date,
+            "license_type": pharmacy.license_type,
+            "registration_authority": pharmacy.registration_authority,
+            "gst_number": pharmacy.gst_number,
+            "authorized_drugs": pharmacy.authorized_drugs,
+            "hashed_password": hashed_password,
+            "status": PharmacyStatus.PENDING,
+            "is_verified": False,
+            "is_active": True,
+            "verification_date": None,
+            "verification_notes": None,
+            "created_at": datetime.utcnow(),
+            "updated_at": datetime.utcnow()
+        }
+
+        result = await collection.insert_one(pharmacy_data)
+        
+        return PharmacyInDB(
+            id=str(result.inserted_id),
+            **pharmacy_data
+        )
+
+    async def get_pharmacy_by_id(self, pharmacy_id: str) -> Optional[PharmacyInDB]:
+        """Get pharmacy by ID"""
+        collection = await self.get_collection()
+        
+        if not ObjectId.is_valid(pharmacy_id):
+            return None
+            
+        pharmacy_data = await collection.find_one({"_id": ObjectId(pharmacy_id)})
+        if pharmacy_data:
+            return PharmacyInDB(
+                id=str(pharmacy_data["_id"]),
+                **{k: v for k, v in pharmacy_data.items() if k != "_id"}
+            )
+        return None
+
+    async def get_pharmacy_by_license(self, license_number: str) -> Optional[PharmacyInDB]:
+        """Get pharmacy by license number"""
+        collection = await self.get_collection()
+        pharmacy_data = await collection.find_one({"license_number": license_number})
+        if pharmacy_data:
+            return PharmacyInDB(
+                id=str(pharmacy_data["_id"]),
+                **{k: v for k, v in pharmacy_data.items() if k != "_id"}
+            )
+        return None
+
+    async def get_pharmacy_by_login_id(self, login_id: str) -> Optional[PharmacyInDB]:
+        """Get pharmacy by license number, email or phone"""
+        collection = await self.get_collection()
+        
+        pharmacy_data = await collection.find_one({
+            "$or": [
+                {"license_number": login_id},
+                {"email": login_id},
+                {"phone": login_id}
+            ]
+        })
+        
+        if pharmacy_data:
+            return PharmacyInDB(
+                id=str(pharmacy_data["_id"]),
+                **{k: v for k, v in pharmacy_data.items() if k != "_id"}
+            )
+        return None
+
+    async def update_pharmacy(self, pharmacy_id: str, pharmacy_update: PharmacyUpdate) -> Optional[PharmacyInDB]:
+        """Update pharmacy information"""
+        collection = await self.get_collection()
+        
+        if not ObjectId.is_valid(pharmacy_id):
+            return None
+            
+        update_data = pharmacy_update.dict(exclude_unset=True)
+        update_data["updated_at"] = datetime.utcnow()
+        
+        result = await collection.update_one(
+            {"_id": ObjectId(pharmacy_id)},
+            {"$set": update_data}
+        )
+        
+        if result.modified_count:
+            return await self.get_pharmacy_by_id(pharmacy_id)
+        return None
+
+    async def verify_pharmacy(self, pharmacy_id: str, status: PharmacyStatus, notes: str = None) -> bool:
+        """Verify/update pharmacy status"""
+        collection = await self.get_collection()
+        
+        if not ObjectId.is_valid(pharmacy_id):
+            return False
+            
+        update_data = {
+            "status": status,
+            "is_verified": status == PharmacyStatus.VERIFIED,
+            "verification_date": datetime.utcnow() if status == PharmacyStatus.VERIFIED else None,
+            "verification_notes": notes,
+            "updated_at": datetime.utcnow()
+        }
+        
+        result = await collection.update_one(
+            {"_id": ObjectId(pharmacy_id)},
+            {"$set": update_data}
+        )
+        
+        return result.modified_count > 0
+
+    async def update_password(self, pharmacy_id: str, new_password: str) -> bool:
+        """Update pharmacy password"""
+        collection = await self.get_collection()
+        
+        if not ObjectId.is_valid(pharmacy_id):
+            return False
+            
+        hashed_password = password_handler.get_password_hash(new_password)
+        
+        result = await collection.update_one(
+            {"_id": ObjectId(pharmacy_id)},
+            {"$set": {
+                "hashed_password": hashed_password,
+                "updated_at": datetime.utcnow()
+            }}
+        )
+        
+        return result.modified_count > 0
+
+    async def get_pharmacies_near_location(self, latitude: float, longitude: float, radius_km: int = 10) -> List[PharmacyInDB]:
+        """Get pharmacies near a location"""
+        collection = await self.get_collection()
+        
+        pharmacies = []
+        async for pharmacy_data in collection.find({
+            "location": {
+                "$near": {
+                    "$geometry": {
+                        "type": "Point",
+                        "coordinates": [longitude, latitude]
+                    },
+                    "$maxDistance": radius_km * 1000  # Convert to meters
+                }
+            },
+            "status": PharmacyStatus.VERIFIED,
+            "is_active": True
+        }):
+            pharmacies.append(PharmacyInDB(
+                id=str(pharmacy_data["_id"]),
+                **{k: v for k, v in pharmacy_data.items() if k != "_id"}
+            ))
+        
+        return pharmacies
+
+    async def get_pharmacies_by_status(self, status: PharmacyStatus) -> List[PharmacyInDB]:
+        """Get pharmacies by verification status"""
+        collection = await self.get_collection()
+        
+        pharmacies = []
+        async for pharmacy_data in collection.find({
+            "status": status,
+            "is_active": True
+        }):
+            pharmacies.append(PharmacyInDB(
+                id=str(pharmacy_data["_id"]),
+                **{k: v for k, v in pharmacy_data.items() if k != "_id"}
+            ))
+        
+        return pharmacies
+
+    async def search_pharmacies(self, query: str, city: str = None) -> List[PharmacyInDB]:
+        """Search pharmacies by name or location"""
+        collection = await self.get_collection()
+        
+        search_filter = {
+            "status": PharmacyStatus.VERIFIED,
+            "is_active": True
+        }
+        
+        if query:
+            search_filter["$or"] = [
+                {"name": {"$regex": query, "$options": "i"}},
+                {"owner_name": {"$regex": query, "$options": "i"}}
+            ]
+        
+        if city:
+            search_filter["city"] = {"$regex": city, "$options": "i"}
+        
+        pharmacies = []
+        async for pharmacy_data in collection.find(search_filter):
+            pharmacies.append(PharmacyInDB(
+                id=str(pharmacy_data["_id"]),
+                **{k: v for k, v in pharmacy_data.items() if k != "_id"}
+            ))
+        
+        return pharmacies
+
+    async def delete_pharmacy(self, pharmacy_id: str) -> bool:
+        """Soft delete pharmacy"""
+        collection = await self.get_collection()
+        
+        if not ObjectId.is_valid(pharmacy_id):
+            return False
+            
+        result = await collection.update_one(
+            {"_id": ObjectId(pharmacy_id)},
+            {"$set": {
+                "is_active": False,
+                "updated_at": datetime.utcnow()
+            }}
+        )
+        
+        return result.modified_count > 0
+
+# Global instance
+pharmacy_repository = PharmacyRepository()

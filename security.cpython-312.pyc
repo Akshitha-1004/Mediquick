@@ -1,0 +1,108 @@
+from datetime import datetime, timedelta
+from typing import Optional, Dict, Any
+from jose import JWTError, jwt
+from passlib.context import CryptContext
+from fastapi import HTTPException, status
+
+from config import settings
+
+# Password hashing context
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+class JWTHandler:
+    def __init__(self):
+        self.secret_key = settings.JWT_SECRET_KEY
+        self.algorithm = settings.JWT_ALGORITHM
+        self.access_token_expire_minutes = settings.ACCESS_TOKEN_EXPIRE_MINUTES
+
+    def create_access_token(self, data: Dict[str, Any], expires_delta: Optional[timedelta] = None) -> str:
+        """Create JWT access token"""
+        to_encode = data.copy()
+        
+        if expires_delta:
+            expire = datetime.utcnow() + expires_delta
+        else:
+            expire = datetime.utcnow() + timedelta(minutes=self.access_token_expire_minutes)
+            
+        to_encode.update({"exp": expire})
+        encoded_jwt = jwt.encode(to_encode, self.secret_key, algorithm=self.algorithm)
+        return encoded_jwt
+
+    def verify_token(self, token: str) -> Dict[str, Any]:
+        """Verify JWT token and return payload"""
+        try:
+            payload = jwt.decode(token, self.secret_key, algorithms=[self.algorithm])
+            return payload
+        except JWTError:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Could not validate credentials",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    def create_user_token(self, user_id: str, email: str, phone: str, role: str) -> str:
+        """Create token for user authentication"""
+        token_data = {
+            "sub": user_id,
+            "email": email,
+            "phone": phone,
+            "role": role,
+            "type": "access"
+        }
+        return self.create_access_token(token_data)
+
+    def create_pharmacy_token(self, pharmacy_id: str, license_number: str, email: str, role: str) -> str:
+        """Create token for pharmacy authentication"""
+        token_data = {
+            "sub": pharmacy_id,
+            "license_number": license_number,
+            "email": email,
+            "role": role,
+            "type": "access"
+        }
+        return self.create_access_token(token_data)
+
+    def get_user_id_from_token(self, token: str) -> str:
+        """Extract user ID from token"""
+        payload = self.verify_token(token)
+        user_id: str = payload.get("sub")
+        if user_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid authentication credentials",
+            )
+        return user_id
+
+    def get_role_from_token(self, token: str) -> str:
+        """Extract role from token"""
+        payload = self.verify_token(token)
+        role: str = payload.get("role")
+        if role is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid authentication credentials",
+            )
+        return role
+
+class PasswordHandler:
+    @staticmethod
+    def verify_password(plain_password: str, hashed_password: str) -> bool:
+        """Verify password against hash"""
+        return pwd_context.verify(plain_password, hashed_password)
+
+    @staticmethod
+    def get_password_hash(password: str) -> str:
+        """Generate password hash"""
+        return pwd_context.hash(password)
+
+    @staticmethod
+    def validate_password_strength(password: str) -> bool:
+        """Validate password strength"""
+        if len(password) < 6:
+            return False
+        # Add more password strength rules as needed
+        return True
+
+# Global instances
+jwt_handler = JWTHandler()
+password_handler = PasswordHandler()

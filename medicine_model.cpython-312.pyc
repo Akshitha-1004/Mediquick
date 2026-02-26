@@ -1,0 +1,109 @@
+from pydantic import BaseModel, Field
+from typing import Optional, List
+from datetime import datetime
+from enum import Enum
+import csv
+import uuid
+import hashlib
+
+# ---------------- Models ----------------
+class PharmacyStatus(str, Enum):
+    PENDING = "pending"
+    VERIFIED = "verified"
+    REJECTED = "rejected"
+    SUSPENDED = "suspended"
+    EXPIRED = "expired"
+
+class PharmacyBase(BaseModel):
+    name: str
+    license_number: str
+    phone: str
+    email: Optional[str] = None
+    address: str
+    city: str
+    state: str
+    pincode: str
+    location: dict = Field(default_factory=lambda: {"type": "Point", "coordinates": [0.0, 0.0]})
+    owner_name: str
+    license_issue_date: datetime
+    license_expiry_date: datetime
+    license_type: str
+    registration_authority: str
+    gst_number: Optional[str] = None
+    authorized_drugs: List[str] = []
+
+class PharmacyInDB(PharmacyBase):
+    id: str
+    hashed_password: str
+    status: PharmacyStatus = PharmacyStatus.PENDING
+    is_verified: bool = False
+    is_active: bool = True
+    verification_date: Optional[datetime] = None
+    verification_notes: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+# ---------------- Utility ----------------
+def hash_password(password: str) -> str:
+    return hashlib.sha256(password.encode()).hexdigest()
+
+def map_license_status(status_str: str) -> PharmacyStatus:
+    status_str = status_str.lower()
+    if status_str == "active":
+        return PharmacyStatus.VERIFIED
+    elif status_str == "suspended":
+        return PharmacyStatus.SUSPENDED
+    elif status_str == "expired":
+        return PharmacyStatus.EXPIRED
+    else:
+        return PharmacyStatus.PENDING
+
+# ---------------- Load CSV ----------------
+pharmacies_in_db = []
+
+with open("fake_drug_license_dataset_medical_stores_status_based.csv", newline="", encoding="utf-8") as csvfile:
+    reader = csv.DictReader(csvfile)
+    reader.fieldnames = [h.strip() for h in reader.fieldnames]  # strip header spaces
+    for row in reader:
+        row = {k.strip(): v for k, v in row.items()}  # strip keys
+
+        # Convert dates
+        row['license_issue_date'] = datetime.strptime(row['license_issue_date'], "%d-%m-%Y")
+        row['license_expiry_date'] = datetime.strptime(row['license_expiry_date'], "%d-%m-%Y")
+
+        # Convert authorised_drugs
+        row['authorised_drugs'] = row.get('authorised_drugs', "")
+        row['authorized_drugs'] = row['authorised_drugs'].split(';') if row['authorised_drugs'] else []
+
+        # Map CSV fields to model fields
+        pharmacy = PharmacyInDB(
+            id=str(uuid.uuid4()),
+            name=row['shop_name'],
+            license_number=row['license_number'],
+            phone=row.get('contact_phone', '0000000000'),
+            email=row.get('contact_email', None),
+            address=row['address'],
+            city=row['city'],
+            state=row['state'],
+            pincode=row['pincode'],
+            owner_name=row['owner_name'],
+            license_issue_date=row['license_issue_date'],
+            license_expiry_date=row['license_expiry_date'],
+            license_type=row['license_type'],
+            registration_authority=row['registration_authority'],
+            gst_number=row.get('gst_number', None),
+            authorized_drugs=row['authorized_drugs'],
+            hashed_password=hash_password("default123"),
+            status=map_license_status(row.get('license_status', 'pending')),
+            is_verified=row.get('license_status','').lower() == 'active',
+            is_active=True,
+            created_at=datetime.now(),
+            updated_at=datetime.now()
+        )
+        pharmacies_in_db.append(pharmacy)
+
+print(f"✅ Loaded {len(pharmacies_in_db)} pharmacies from CSV into in-memory DB")
+
+# ---------------- Test ----------------
+for p in pharmacies_in_db[:3]:  # print first 3 entries
+    print(f"{p.name} | {p.license_number} | {p.status} | Verified: {p.is_verified}")
